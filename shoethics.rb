@@ -167,8 +167,8 @@ class EthicalShopperCompiler
                   </div>
                   <div class="card" style="display:flex; flex-direction:column; justify-content:center;">
                       <h3>How to Read This</h3>
-                      <p>Right, so, we got wo axes.</p>
-                      <p><strong>Top-Left:</strong> high labor scores, friendly price tags. yay!. This is where we wanna be &mdash; companies doing right by the workers but also not crazy expensive.</p>
+                      <p>Right, so, we got two axes.</p>
+                      <p><strong>Top-Left:</strong> high labor scores, friendly price tags. yay! This is where we wanna be &mdash; companies doing right by the workers but also not crazy expensive.</p>
                       <p><strong>Bottom-Right:</strong> Pay a lot to help some garbage company enslave people. And children! Get fucked.</p>
                   </div>
               </div>
@@ -246,7 +246,7 @@ class EthicalShopperCompiler
       </html>
     HTML
 
-    filename = "shoethics_report.html"
+    filename = "report.html"
     File.write(filename, html_content)
     puts "\n Boom! Report generated and saved to: #{filename}"
     puts "Open in a browser, you dingus, to see the matrix."
