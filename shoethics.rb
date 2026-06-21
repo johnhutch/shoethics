@@ -6,7 +6,8 @@ class EthicalShopperCompiler
   # storefronts actually paint their prices instead of handing us an empty bot-wall shell.
   CHROME_PATH = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
-  BRANDS = ["Puma", "TOMS", "New Balance", "Asics", "Vans", "Brooks", "Reebok", "Nike", "Converse", "Adidas"]
+  BRANDS = ["Puma", "TOMS", "New Balance", "Asics", "Vans", "Brooks", "Reebok", "Nike", "Converse", "Adidas",
+            "PF Flyers", "Saucony", "Skechers", "Keds", "Sperry", "Fila", "Hoka", "K-Swiss"]
 
   # Official brand-store search pages. Best-effort: retailers rename their URL paths constantly,
   # so when one of these 404s or gets cute with bot detection we just shrug and lean on the others.
@@ -20,7 +21,15 @@ class EthicalShopperCompiler
     "Reebok"      => "https://www.reebok.com/us/search?q=shoes",
     "Nike"        => "https://www.nike.com/w?q=shoes",
     "Converse"    => "https://www.converse.com/shop/search?q=shoes",
-    "Adidas"      => "https://www.adidas.com/us/search?q=shoes"
+    "Adidas"      => "https://www.adidas.com/us/search?q=shoes",
+    "PF Flyers"   => "https://www.pfflyers.com/search?q=sneakers",
+    "Saucony"     => "https://www.saucony.com/en/search?q=shoes",
+    "Skechers"    => "https://www.skechers.com/search?q=shoes",
+    "Keds"        => "https://www.keds.com/en/search?q=shoes",
+    "Sperry"      => "https://www.sperry.com/en/search?q=shoes",
+    "Fila"        => "https://www.fila.com/search?q=shoes",
+    "Hoka"        => "https://www.hoka.com/en/us/search?q=shoes",
+    "K-Swiss"     => "https://www.kswiss.com/search?q=shoes"
   }
 
   def initialize
@@ -83,7 +92,15 @@ class EthicalShopperCompiler
       "Vans" => { score: 3.0, fla_status: "Parent company audited", summary: "Parent company (VF Corp) audits final-stage factories, but continues to source from high-risk labor regions." },
       "Brooks" => { score: 2.0, fla_status: "Joined FLA in 2024", summary: "Recently joined the FLA to clean up transparency, but historically lags behind on tracking raw material wages." },
       "Reebok" => { score: 1.0, fla_status: "Non-member", summary: "Consistently scores poorly across major independent watchdogs for tracking lower-tier suppliers and human rights." },
-      "Nike" => { score: 1.0, fla_status: "Member (with violations)", summary: "Maintains FLA membership but frequently flagged by labor rights groups for systemic unpaid wage issues overseas." }
+      "Nike" => { score: 1.0, fla_status: "Member (with violations)", summary: "Maintains FLA membership but frequently flagged by labor rights groups for systemic unpaid wage issues overseas." },
+      "PF Flyers" => { score: 3.0, fla_status: "Owned by New Balance", summary: "Rides on New Balance's FLA-affiliated oversight as a sister brand, though PF Flyers itself publishes little brand-specific supply chain detail." },
+      "Saucony" => { score: 2.5, fla_status: "Parent: Wolverine Worldwide (Non-member)", summary: "Under Wolverine Worldwide, which runs internal supplier audits but has drawn environmental and transparency criticism; not an FLA member." },
+      "Skechers" => { score: 1.5, fla_status: "Non-member", summary: "Large independent footwear maker that scores low on independent transparency indices and carries no FLA affiliation." },
+      "Keds" => { score: 2.0, fla_status: "Parent: Wolverine Worldwide", summary: "Heritage sneaker brand under Wolverine Worldwide; benefits from parent-level audits but offers little brand-specific labor reporting." },
+      "Sperry" => { score: 2.0, fla_status: "Non-member", summary: "Boat-shoe staple with sparse independent watchdog coverage and no FLA membership; supply chain disclosure is thin." },
+      "Fila" => { score: 1.5, fla_status: "Non-member", summary: "Globally licensed brand with fragmented manufacturing and limited public transparency; no FLA affiliation." },
+      "Hoka" => { score: 3.0, fla_status: "Parent: Deckers Brands", summary: "Owned by Deckers, which publishes corporate responsibility reporting and supplier audits, though factory-level wage transparency stays partial." },
+      "K-Swiss" => { score: 2.0, fla_status: "Parent: Xtep (Non-member)", summary: "Owned by China's Xtep; limited English-language transparency and no FLA membership, so independent verification is thin." }
     }
     
     watchdog_database[brand] || { score: 2.0, fla_status: "Unknown", summary: "Limited independent watchdog data available." }
@@ -164,7 +181,15 @@ class EthicalShopperCompiler
       "Reebok" => [55, 65, 75, 85, 110],
       "Nike" => [70, 85, 110, 140, 180],
       "Converse" => [50, 55, 60, 65, 70],
-      "Adidas" => [60, 65, 70, 80, 120]
+      "Adidas" => [60, 65, 70, 80, 120],
+      "PF Flyers" => [55, 65, 70, 80, 90],
+      "Saucony" => [75, 90, 110, 130, 160],
+      "Skechers" => [45, 55, 65, 75, 90],
+      "Keds" => [40, 45, 50, 60, 70],
+      "Sperry" => [55, 65, 80, 95, 110],
+      "Fila" => [50, 60, 65, 75, 90],
+      "Hoka" => [125, 140, 155, 165, 185],
+      "K-Swiss" => [55, 65, 75, 80, 90]
     }
     baselines[brand] || [70, 80, 90]
   end
