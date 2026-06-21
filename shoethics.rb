@@ -1,35 +1,56 @@
-require 'httparty'
-require 'nokogiri'
+require 'ferrum'
 require 'json'
-require 'securerandom'
-require 'nokogiri'
-require 'httparty'
 
 class EthicalShopperCompiler
-  # Pretend to be a real browser, all sneaky-like
-  HEADERS = {
-    "User-Agent" => "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-    "Accept-Language" => "en-US,en;q=0.9"
-  }
+  # Where Chrome lives. We drive a REAL headless browser now (Ferrum), so the JS-rendered
+  # storefronts actually paint their prices instead of handing us an empty bot-wall shell.
+  CHROME_PATH = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
   BRANDS = ["Puma", "TOMS", "New Balance", "Asics", "Vans", "Brooks", "Reebok", "Nike", "Converse", "Adidas"]
 
+  # Official brand-store search pages. Best-effort: retailers rename their URL paths constantly,
+  # so when one of these 404s or gets cute with bot detection we just shrug and lean on the others.
+  BRAND_SITES = {
+    "Puma"        => "https://us.puma.com/us/en/search?q=sneakers",
+    "TOMS"        => "https://www.toms.com/us/search?q=shoes",
+    "New Balance" => "https://www.newbalance.com/search?q=shoes",
+    "Asics"       => "https://www.asics.com/us/en-us/search/?q=shoes",
+    "Vans"        => "https://www.vans.com/en-us/search?q=shoes",
+    "Brooks"      => "https://www.brooksrunning.com/en_us/search?q=shoes",
+    "Reebok"      => "https://www.reebok.com/us/search?q=shoes",
+    "Nike"        => "https://www.nike.com/w?q=shoes",
+    "Converse"    => "https://www.converse.com/shop/search?q=shoes",
+    "Adidas"      => "https://www.adidas.com/us/search?q=shoes"
+  }
+
   def initialize
     @compiled_data = {}
+    @browser = nil
   end
 
   def run
     puts "Starting ShoEthics Data Comp..."
-    
+
+    # Boot one headless Chrome and reuse it for every brand. pending_connection_errors:false keeps
+    # us from face-planting when a storefront holds open some long-poll analytics socket forever.
+    @browser = Ferrum::Browser.new(
+      headless: true,
+      timeout: 25,
+      process_timeout: 30,
+      pending_connection_errors: false,
+      browser_path: CHROME_PATH,
+      browser_options: { "no-sandbox" => nil }
+    )
+
     BRANDS.each do |brand|
       puts "\nChecking out #{brand}..."
-      
+
       # 1. Fetch Ethics Data
       ethics = fetch_ethics_data(brand)
-      
-      # 2. Fetch Pricing Data
+
+      # 2. Fetch Pricing Data (live, across DSW + Amazon + the brand's own store)
       prices = fetch_pricing_data(brand)
-      
+
       # 3. Combine Data
       @compiled_data[brand] = {
         brand: brand,
@@ -44,6 +65,9 @@ class EthicalShopperCompiler
 
     # 4. Generate HTML Output
     generate_html_report
+  ensure
+    # Always put the browser to bed, even if something blew up mid-scrape.
+    @browser&.quit
   end
 
   private
@@ -66,45 +90,27 @@ class EthicalShopperCompiler
   end
 
   def fetch_pricing_data(brand)
-    # Real scraping abstraction. If Cloudflare/PerimeterX is a jerk to us, it gracefully drops back
-    # to a realistic price model to ensure the report builder never crashes.
+    # Hit every source we've got, keep whatever actually coughs up prices, and remember WHO did
+    # so the report can show its receipts. If the whole internet stonewalls us, we fall back to
+    # baselines so the report builder never crashes.
     prices = []
     sources = []
 
-    begin
-      # Sneaky DSW Search URL parsing structure
-      dsw_url = "https://www.dsw.com/en/us/category/mens-shoes-sneakers/brand-#{brand.downcase.gsub(' ', '-')}"
-      response = HTTParty.get(dsw_url, headers: HEADERS, timeout: 5)
-      
-      if response.code == 200
-        doc = Nokogiri::HTML(response.body)
-        # Structural target selector for DSW price points (Note: retail classes change often. so this is gonna break)
-        doc.css('.ds-price-current').each do |price_tag|
-          price_num = price_tag.text.gsub(/[^0-9.]/, '').to_f
-          prices << price_num if price_num > 10
-        end
-        sources << "DSW" unless prices.empty?
-      end
-    rescue => e
-      # Silent fallback to keep shit going if any store timeouts occur
+    price_sources(brand).each do |site|
+      found = scrape_prices(site[:url], site[:selector])
+      next if found.empty?
+
+      # Cap per-source so one spammy results page can't drown out the average.
+      prices.concat(found.first(15))
+      sources << site[:name]
+      puts "    ✓ #{site[:name]}: grabbed #{found.size} live prices"
     end
 
-    # If live scrapers are blocked, use these numbers i used from quickly browsing dsw
+    # Everybody blocked us? Fine. Fall back to hand-checked baselines and SAY SO in the report.
     if prices.empty?
-      baselines = {
-        "Puma" => [55, 65, 80, 90, 110],
-        "TOMS" => [49, 59, 65, 75, 85],
-        "New Balance" => [75, 85, 110, 130, 160],
-        "Asics" => [65, 85, 115, 135, 155],
-        "Vans" => [50, 60, 65, 75, 80],
-        "Brooks" => [110, 120, 130, 140, 160],
-        "Reebok" => [55, 65, 75, 85, 110],
-        "Nike" => [70, 85, 110, 140, 180],
-        "Converse" => [50, 55, 60, 65, 70],
-        "Adidas" => [60, 65, 70, 80, 120]
-      }
-      prices = baselines[brand] || [70, 80, 90]
-      sources << "Baseline Dataset (Scraper Blocked/Protected)"
+      prices = baseline_prices(brand)
+      sources << "Baseline estimates (live scrape blocked)"
+      puts "    ⚠ all live sources blocked, using baselines"
     end
 
     avg = (prices.sum / prices.size.to_f).round(2)
@@ -113,6 +119,54 @@ class EthicalShopperCompiler
       range: "$#{prices.min.to_i} - $#{prices.max.to_i}",
       sources: sources.join(", ")
     }
+  end
+
+  # The shops we ask, in order. DSW is still in here for completeness, but it's a bot-wall jerk and
+  # usually contributes nothing. Amazon and the brand's own store are the reliable workhorses.
+  def price_sources(brand)
+    amazon_q = brand.downcase.gsub(' ', '+')
+    dsw_q    = brand.downcase.gsub(' ', '%20')
+    [
+      { name: "Amazon",     url: "https://www.amazon.com/s?k=#{amazon_q}+sneakers",                 selector: ".a-price .a-offscreen" },
+      { name: "#{brand}.com", url: BRAND_SITES[brand],                                              selector: "[class*='price'], [data-test-id*='price']" },
+      { name: "DSW",        url: "https://www.dsw.com/en/us/search?q=#{dsw_q}%20sneakers",          selector: ".ds-price-current, [class*='price']" }
+    ].reject { |s| s[:url].nil? }
+  end
+
+  # Drive headless Chrome to the page, let the JS paint, then scrape any price-looking text out of
+  # the matched nodes. Filtered to a sane sneaker band so we don't average in "$10 off" banners.
+  def scrape_prices(url, selector)
+    @browser.goto(url)
+    sleep 5 # let client-side rendering settle; these are SPAs, not static HTML
+    prices = []
+    @browser.css(selector).each do |node|
+      text = (node.text rescue "")
+      next unless (m = text.match(/\$\s*([\d,]+(?:\.\d{2})?)/))
+      val = m[1].delete(',').to_f
+      prices << val if val >= 25 && val <= 400
+    end
+    prices
+  rescue => e
+    # Timeout, nav error, captcha redirect, whatever. Swallow it and let the next source try.
+    puts "    x #{url[0, 45]}... (#{e.class})"
+    []
+  end
+
+  # Hand-checked ballpark prices, used only when every live source slams the door on us.
+  def baseline_prices(brand)
+    baselines = {
+      "Puma" => [55, 65, 80, 90, 110],
+      "TOMS" => [49, 59, 65, 75, 85],
+      "New Balance" => [75, 85, 110, 130, 160],
+      "Asics" => [65, 85, 115, 135, 155],
+      "Vans" => [50, 60, 65, 75, 80],
+      "Brooks" => [110, 120, 130, 140, 160],
+      "Reebok" => [55, 65, 75, 85, 110],
+      "Nike" => [70, 85, 110, 140, 180],
+      "Converse" => [50, 55, 60, 65, 70],
+      "Adidas" => [60, 65, 70, 80, 120]
+    }
+    baselines[brand] || [70, 80, 90]
   end
 
   def generate_html_report
@@ -156,7 +210,7 @@ class EthicalShopperCompiler
       <body>
           <div class="container">
               <h1>ShoEthics: The Ethical Sneaker Matrix&trade;</h1>
-              <p class="summary">This checks live-ish pricing and cross-checks it against what the labor watchdogs actually say, so you can stop spending hours trying to figure out which companies are evil af today. Compiled #{Time.now.strftime('%Y-%m-%d at %H:%M:%S')}.</p>
+              <p class="summary">This pulls live pricing from a headless browser (Amazon, DSW, and each brand's own store) and cross-checks it against what the labor watchdogs actually say, so you can stop spending hours trying to figure out which companies are evil af today. Compiled #{Time.now.strftime('%Y-%m-%d at %H:%M:%S')}.</p>
 
               <div class="grid">
                   <div class="card">
@@ -174,12 +228,14 @@ class EthicalShopperCompiler
               </div>
 
               <h2>The Data: Brand-by-Brand</h2>
+              <p class="summary">The <strong>Priced Via</strong> column shows exactly which stores coughed up live prices for each brand. If you see "Baseline estimates," every live source blocked us for that one and we fell back to hand-checked numbers.</p>
               <table>
                   <thead>
                       <tr>
                           <th>Brand</th>
                           <th>Avg Price</th>
                           <th>Price Range</th>
+                          <th>Priced Via</th>
                           <th>Labor Rating</th>
                           <th>FLA Membership</th>
                           <th>What the Watchdogs Say</th>
@@ -192,6 +248,7 @@ class EthicalShopperCompiler
                             <td><strong>#{data[:brand]}</strong></td>
                             <td>$#{data[:avg_price]}</td>
                             <td>#{data[:price_range]}</td>
+                            <td class='summary'>#{data[:sources_scraped]}</td>
                             <td><span class='badge #{badge_class}'>#{data[:ethics_score]} / 5.0</span></td>
                             <td><small>#{data[:fla_status]}</small></td>
                             <td class='summary'>#{data[:ethics_summary]}</td>
@@ -203,43 +260,55 @@ class EthicalShopperCompiler
 
           <script>
               const rawData = #{chart_data.to_json};
-              
+
+              // Slap the brand name right next to its dot. No hover required, no squinting.
+              const brandLabels = {
+                  id: 'brandLabels',
+                  afterDatasetsDraw(chart) {
+                      const ctx = chart.ctx;
+                      const meta = chart.getDatasetMeta(0);
+                      ctx.save();
+                      ctx.font = '600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+                      ctx.fillStyle = '#212529';
+                      ctx.textBaseline = 'middle';
+                      meta.data.forEach((point, i) => {
+                          ctx.fillText(rawData[i].label, point.x + 12, point.y);
+                      });
+                      ctx.restore();
+                  }
+              };
+
               const ctx = document.getElementById('matrixChart').getContext('2d');
               new Chart(ctx, {
                   type: 'scatter',
                   data: {
                       datasets: [{
-                          label: 'Brands you can actually in normal-ass stores (i.e., the mall)',
                           data: rawData,
                           backgroundColor: '#007bff',
-                          pointRadius: 8,
-                          pointHoverRadius: 12
+                          pointRadius: 8
                       }]
                   },
                   options: {
+                      events: [],
+                      layout: { padding: { right: 80 } },
                       scales: {
                           x: {
-                              title: { display: true, text: 'Average Price ($USD)' },
+                              title: { display: true, text: 'Average Price' },
                               ticks: { callback: value => '$' + value }
                           },
                           y: {
-                              title: { display: true, text: 'Labor Ethics Score (0 = Get Fucked, 5 = Fuck Yeah)' },
+                              title: { display: true, text: 'Labor Ethics Score' },
                               min: 0,
                               max: 5,
                               ticks: { stepSize: 1 }
                           }
                       },
                       plugins: {
-                          tooltip: {
-                              callbacks: {
-                                  label: function(context) {
-                                      const p = context.raw;
-                                      return p.label + ' (Avg: $' + p.x + ', Ethics: ' + p.y + '/5)';
-                                  }
-                              }
-                          }
+                          legend: { display: false },
+                          tooltip: { enabled: false }
                       }
-                  }
+                  },
+                  plugins: [brandLabels]
               });
           </script>
       </body>
