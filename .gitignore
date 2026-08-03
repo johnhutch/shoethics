@@ -1,0 +1,12 @@
+# Generated output
+report.html
+
+# macOS
+.DS_Store
+
+# Ruby
+*.gem
+.bundle/
+vendor/bundle/
+Gemfile.lock
+.env
